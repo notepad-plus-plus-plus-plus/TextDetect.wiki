@@ -1,68 +1,49 @@
 # TextDetect
 
-TextDetect is a character encoding detection library. It identifies the
-encoding of arbitrary byte streams — the Unicode formats, ISO-2022
-escape charsets, multi-byte CJK encodings and 35 single-byte legacy
-charsets across 40+ languages — and reports ranked candidates with
-per-candidate confidence and language identification.
+TextDetect is a character encoding detection library. You give it
+bytes — a file, a buffer, a stream — and it tells you what character
+encoding they are in, with a ranked list of candidates and a
+confidence for each. Where the encoding implies a language, it
+reports that too.
 
-The engine is written in safe Rust (`#![forbid(unsafe_code)]`, zero
-runtime dependencies). Its behaviour was differentially certified
-bit-exact against a pinned upstream reference
-([uchardet](https://gitlab.freedesktop.org/uchardet/uchardet) `06029ec`)
-wherever that reference's behaviour is defined.
+The engine is written in safe Rust, has zero runtime dependencies,
+never panics on any input, and always gives the same answer for the
+same bytes.
 
-## Supported interfaces
+## What it detects
 
-| Interface | Library / crate | Use it when |
-| --- | --- | --- |
-| Rust | `textdetect` crate | Rust applications |
-| C, primary API | `libtextdetect` (`textdetect.h`, `textdetect_*`) | new C/C++ applications |
-| C, uchardet-compatible API | `libuchardet` (`uchardet.h`, `uchardet_*`) | existing uchardet consumers — a drop-in, link- and SONAME-compatible replacement |
+| Family | Encodings |
+| --- | --- |
+| Unicode | UTF-8, UTF-16 (BOM), UTF-32 (BOM) |
+| Multi-byte CJK | SHIFT_JIS, EUC-JP, GB18030, UHC, BIG5, EUC-TW, Johab |
+| Escape charsets | HZ-GB-2312, ISO-2022-CN, ISO-2022-JP, ISO-2022-KR |
+| Single-byte legacy | 35 charsets (windows-125x, ISO-8859-x, KOI8-R, IBM8xx, MAC-*, CP737, GEORGIAN-*, TIS-620, VISCII) across 40+ languages |
 
-Both native libraries wrap one engine; there is exactly one detector
-implementation.
+Full list with the reported names and quirks: [Features](Features).
 
-## In this wiki
+## Ways to use it
 
-- [Getting Started](Getting-Started) — install and first use from
-  Rust, C and C++.
-- [Rust API](Rust-API) — core types, one-shot and incremental
-  detection, candidates, weighting, guarantees.
-- [C API](C-API) — both native APIs, headers, ownership and lifetime
-  rules, null handling, examples.
-- [Detection Architecture](Detection-Architecture) — how the engine
-  works: input states, probers, statistical models, candidate
-  selection.
-- [Supported Encodings](Supported-Encodings) — the verified encoding
-  families and their limitations.
-- [Build from Source](Build-from-Source) — requirements, toolchains,
-  commands, platform notes.
-- [Integration](Integration) — Cargo, CMake, pkg-config, shared and
-  static linking, Windows.
-- [Performance](Performance) — reproducible methodology and measured
-  results.
-- [Testing and Compatibility](Testing-and-Compatibility) —
-  differential testing, corpus validation, fuzzing, the pinned
-  reference, known differences.
-- [Contributing](Contributing) — repository workflow, conventions,
-  expectations.
-- [Licensing and Attribution](Licensing-and-Attribution) — licenses,
-  third-party obligations, binary distribution duties.
+- From **Rust**: the `textdetect` crate.
+- From **C or C++**: the `libtextdetect` native library with a clean
+  `textdetect_*` C API.
+- Already using **uchardet**? The same install also provides a
+  `libuchardet` drop-in with the `uchardet_*` symbols — your code
+  compiles, links and runs unchanged. See [API](API#compatibility-interface).
+
+## Quick links
+
+- [Getting Started](Getting-Started) — install it, detect your first file.
+- [Features](Features) — everything the detector can do.
+- [API](API) — the Rust API and the C API.
+- [Building](Building) — build, install, link.
+- [Internals](Internals) — how detection actually works.
+- [Contributing](Contributing) — run the tests, send changes.
+- [License](License) — what license applies to what.
 
 ## Quick facts
 
-- Deterministic: same bytes + same chunking → identical candidates,
-  ordering and exact `f32` confidences.
-- Incremental or one-shot; detectors are reusable, independent and
-  thread-movable.
+- Deterministic: same bytes + same chunks → same candidates, same
+  order, same confidences down to the exact float bits.
+- Incremental or one-shot, any chunk size; detectors are reusable.
+- A detector instance is about 1 KiB, no per-byte allocations.
 - Encoding names are iconv-compatible.
-- Language weighting can bias ranking towards a known language.
-- Linux and Windows x86_64 are CI-verified; aarch64/macOS build with
-  the standard toolchain.
-
-## Repository
-
-<https://github.com/notepad-plus-plus-plus-plus/TextDetect>
-([README](https://github.com/notepad-plus-plus-plus-plus/TextDetect#readme),
-[technical docs](https://github.com/notepad-plus-plus-plus-plus/TextDetect/tree/develop/docs))

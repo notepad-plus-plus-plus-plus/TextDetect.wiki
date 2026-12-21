@@ -1,156 +1,134 @@
 # Getting Started
 
-First use of TextDetect from Rust, C and C++.
+Detect your first encoding in a couple of minutes.
 
-## Rust
+## Install
 
-Add the crate:
+From Rust, add the crate:
 
 ```toml
 [dependencies]
 textdetect = "0.1"
 ```
 
-One-shot detection:
+From C or C++, build and install the native library once (needs a
+Rust toolchain at build time only — consumers need none):
+
+```sh
+git clone https://github.com/notepad-plus-plus-plus-plus/TextDetect.git
+cd TextDetect
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build
+cmake --install build --prefix /usr/local   # or your prefix
+```
+
+## First Rust example
 
 ```rust
-use textdetect::{detect, detect_encoding};
+use textdetect::{detect_encoding, Detector};
 
 fn main() {
-    let bytes = std::fs::read("some-file.txt").unwrap();
+    let bytes = std::fs::read("example.txt").unwrap();
 
     // Just the answer:
     match detect_encoding(&bytes) {
-        Some("ASCII") => println!("plain ASCII"),
         Some(enc) => println!("detected {enc}"),
         None => println!("unknown"),
     }
 
-    // The ranked candidate list:
-    for c in detect(&bytes) {
-        println!("{:12} {:?} {:.4}", c.encoding, c.language, c.confidence);
+    // Or the full ranked candidate list:
+    let mut d = Detector::new();
+    d.feed(&bytes);
+    d.finish();
+    for c in d.candidates() {
+        println!("{:10} {:?} {:.3}", c.encoding, c.language, c.confidence);
     }
 }
 ```
 
-Incremental detection over streamed chunks:
+Typical output for a Russian UTF-8 file:
+
+```
+UTF-8      Some("ru") 0.978
+UTF-8      Some("uk") 0.897
+UTF-8      Some("bg") 0.792
+```
+
+Short texts are genuinely ambiguous — the candidate list lets you
+decide instead of hiding it.
+
+## Incremental detection
+
+Feeding a stream in chunks works the same as one big call:
 
 ```rust
 use std::io::Read;
 use textdetect::Detector;
 
-fn detect_stream(r: &mut dyn Read) {
+fn detect_stream(reader: impl Read) -> Option<String> {
     let mut d = Detector::new();
     let mut buf = [0u8; 8192];
     loop {
-        let n = r.read(&mut buf).unwrap();
-        if n == 0 { break; }
-        d.feed(&buf[..n]);        // call per chunk; any chunking works
+        match reader.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => d.feed(&buf[..n]),
+            Err(_) => return None,
+        }
     }
-    d.finish();                   // finalize
-    let best = d.best();
-    println!("{best:?}");
+    d.finish();
+    d.best().map(|c| c.encoding.to_string())
 }
 ```
 
-A complete standalone example project (how an external crate depends
-on `textdetect`) lives at
-[examples/rust](https://github.com/notepad-plus-plus-plus-plus/TextDetect/tree/develop/examples/rust).
+The result does not depend on how you split the input.
 
-## C
-
-TextDetect installs two native libraries. New applications use the
-primary API (`textdetect.h`); existing uchardet consumers use the
-compatibility API (`uchardet.h`) unchanged.
-
-### Primary API
+## First C example
 
 ```c
-#include <textdetect.h>
 #include <stdio.h>
+#include <textdetect.h>
 
-int main(void)
-{
+int main(void) {
+    FILE *f = fopen("example.txt", "rb");
+    char buf[65536];
+    size_t n = fread(buf, 1, sizeof buf, f);
+
     textdetect_t td = textdetect_new();
-
-    textdetect_feed(td, "\xEF\xBB\xBFHello, ", 14);  /* UTF-8 BOM + text */
-    textdetect_feed(td, "\xD0\xBC\xD0\xB8\xD1\x80", 6);
+    textdetect_feed(td, buf, n);
     textdetect_finish(td);
 
-    printf("%s (confidence %.2f)\n",
-           textdetect_encoding(td, 0),        /* "" if unknown */
-           textdetect_confidence(td, 0));
-    const char *lang = textdetect_language(td, 0);  /* NULL if none */
-    if (lang) printf("language: %s\n", lang);
+    printf("%s\n", textdetect_encoding(td, 0));  /* "" if unknown  */
+    printf("%s\n", textdetect_language(td, 0));  /* NULL if none   */
 
-    textdetect_reset(td);   /* reuse for another input */
     textdetect_free(td);
+    fclose(f);
     return 0;
 }
 ```
 
-Compile against an installed package (see
-[Integration](Integration)):
+Compile and link with pkg-config:
 
 ```sh
-cc $(pkg-config --cflags --libs textdetect) app.c -o app
+cc app.c $(pkg-config --cflags --libs textdetect) -o app
 ```
 
-### Compatibility API (existing uchardet users)
+Or with CMake:
 
-```c
-#include <uchardet.h>
-
-uchardet_t ud = uchardet_new();
-uchardet_handle_data(ud, buf, len);
-uchardet_data_end(ud);
-const char *cs = uchardet_get_encoding(ud, 0);
-uchardet_delete(ud);
+```cmake
+find_package(TextDetect REQUIRED)
+target_link_libraries(app PRIVATE TextDetect::TextDetect)
 ```
 
-Link with `-luchardet`. Nothing else changes: same header, same
-symbols, same SONAME (`libuchardet.so.0`).
+More linking recipes (static libraries, MSVC, the compatibility
+interface): [Building](Building) and
+[docs/integration.md](https://github.com/notepad-plus-plus-plus-plus/TextDetect/blob/develop/docs/integration.md).
 
-## C++
+## Command line
 
-Both headers are C++-safe (`extern "C"` guards). RAII ownership:
-
-```cpp
-#include <textdetect.h>
-#include <memory>
-#include <string>
-
-struct Free {
-    void operator()(textdetect_t td) const noexcept { textdetect_free(td); }
-};
-
-int main()
-{
-    std::unique_ptr<textdetect, Free> td(textdetect_new());
-    textdetect_feed(td.get(), data, len);      // feed per chunk
-    textdetect_finish(td.get());               // finalize
-
-    // Copy strings out before the next mutating call:
-    std::string enc{textdetect_encoding(td.get(), 0)};
-    float conf = textdetect_confidence(td.get(), 0);
-}
-```
-
-Copy strings out before the next mutating call — see
-[C API](C-API) for the exact lifetime rules.
-
-## Command-line tool
-
-`cargo build --release` also produces a `textdetect` CLI mirroring the
-upstream `uchardet` tool:
+The repository also builds a small CLI:
 
 ```sh
-$ textdetect --verbose letter.txt
-SHIFT_JIS / ja (1.000000)
+cargo run --release --bin textdetect file1.txt file2.txt
+# file1.txt: UTF-8
+# file2.txt: WINDOWS-1251
 ```
-
-## Next steps
-
-- [Rust API](Rust-API) / [C API](C-API) — full references.
-- [Supported Encodings](Supported-Encodings) — what is detected.
-- [Integration](Integration) — CMake, pkg-config, static linking.
